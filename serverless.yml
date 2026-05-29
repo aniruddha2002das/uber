@@ -1,0 +1,77 @@
+service: uber-proximity-service
+frameworkVersion: "4"
+
+# Stage-specific params — SSM is only resolved when deploying with --stage prod.
+# Local (sls offline) reads from .env or falls back to defaults.
+params:
+  default:
+    redisHost:       ${env:REDIS_HOST, 'localhost'}
+    redisPort:       ${env:REDIS_PORT, '6379'}
+    redisAuthToken:  ${env:REDIS_AUTH_TOKEN, ''}
+    redisTls:        "false"
+  prod:
+    redisHost:       ${ssm:/uber/redis/host}
+    redisPort:       ${ssm:/uber/redis/port}
+    redisAuthToken:  ${ssm:/uber/redis/auth-token}
+    redisTls:        "true"
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'local'}
+  memorySize: 256
+  timeout: 10
+  environment:
+    REDIS_HOST:       ${param:redisHost}
+    REDIS_PORT:       ${param:redisPort}
+    REDIS_AUTH_TOKEN: ${param:redisAuthToken}
+    REDIS_TLS:        ${param:redisTls}
+    REDIS_GEO_KEY:    "drivers:locations"
+
+# VPC config is required for prod (ElastiCache is not publicly accessible).
+# Uncomment and populate when deploying with --stage prod:
+#
+#  vpc:
+#    securityGroupIds:
+#      - ${ssm:/uber/vpc/lambda-sg-id}
+#    subnetIds:
+#      - ${ssm:/uber/vpc/subnet-1}
+#      - ${ssm:/uber/vpc/subnet-2}
+#  iam:
+#    role:
+#      statements:
+#        - Effect: Allow
+#          Action: [ssm:GetParameter]
+#          Resource: "arn:aws:ssm:us-east-1:*:parameter/uber/*"
+
+functions:
+  driverLocationUpdate:
+    handler: src/driver-location/handler.handler
+    description: "Stores driver lat/lng into Redis GEO index"
+    events:
+      - http:
+          path: driver/location
+          method: post
+          cors: true
+
+  proximitySearch:
+    handler: src/proximity-search/handler.handler
+    description: "Returns nearby drivers within a given radius"
+    events:
+      - http:
+          path: drivers/nearby
+          method: get
+          cors: true
+
+plugins:
+  - serverless-offline
+
+package:
+  patterns:
+    - "!tests/**"
+    - "!scripts/**"
+    - "!docker-compose.yml"
+    - "!**/*.test.js"
+    - "!.env*"
+    - "!coverage/**"
